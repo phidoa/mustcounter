@@ -33,11 +33,12 @@ jobs:
           python-version: '3.12'
 
       - name: 準備
-        run: pip install --quiet openpyxl
+        run: pip install --quiet openpyxl cryptography
 
       - name: Excelを取り込んでサイトを作る
         env:
           EXCEL_URL: ${{ secrets.EXCEL_URL }}
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
         run: python build.py
 
       - name: 前回から変わったか確認
