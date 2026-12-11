@@ -3,13 +3,15 @@
 使い方
   python build.py                 … 環境変数 EXCEL_URL（OneDriveの共有リンク）からExcelを取得して site/ を作る
   python build.py --file x.xlsm   … 手元のExcelから site/ を作る（試験用）
+  どちらも環境変数 APP_PASSWORD（合言葉）が必要。データは合言葉で暗号化してページに入れる（平文では公開しない）
 
 出力
   site/        … 公開するファイル一式
   data-hash.txt … 表示データの指紋（前回と同じなら公開を省略するために使う）
 """
-import base64, datetime, hashlib, io, json, os, shutil, sys, urllib.parse, urllib.request
+import base64, datetime, hashlib, hmac, io, json, os, shutil, sys, urllib.parse, urllib.request
 import openpyxl
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SHEETS = ['あ行', 'か行', 'さ行', 'た行', 'な・は行', 'ま行', 'や・ら・わ行']
@@ -36,8 +38,15 @@ def _shares_api(url):
     return f'https://api.onedrive.com/v1.0/shares/{token}/root/content'
 
 
+def _why(e):
+    # ログは公開されるため、URL を含めずに原因の種類だけを残す
+    code = getattr(e, 'code', None)
+    return f'HTTP {code}' if code else type(e).__name__
+
+
 def download_excel(share_url):
-    """共有リンクの形が違っても取れるよう、いくつかの方法を順に試す。Excel（zip形式）が返れば成功。"""
+    """共有リンクの形が違っても取れるよう、いくつかの方法を順に試す。Excel（zip形式）が返れば成功。
+    公開リポジトリでは実行ログが誰でも見られるので、リンクやその変形はログに一切出さない。"""
     tried = []
     cands = [_with_download(share_url)]
     try:
@@ -45,17 +54,17 @@ def download_excel(share_url):
         if final != share_url:
             cands.append(_with_download(final))
     except Exception as e:
-        tried.append(f'{share_url} -> {e}')
+        tried.append(f'リンクの展開 -> {_why(e)}')
     cands += [_shares_api(share_url)]
-    for u in cands:
+    for n, u in enumerate(cands, 1):
         try:
             _, body = _get(u)
             if body[:2] == b'PK':
-                print(f'Excel を取得しました（{len(body):,} バイト）')
+                print(f'Excel を取得しました（方法{n}、{len(body):,} バイト）')
                 return body
-            tried.append(f'{u} -> Excel ではない応答（先頭 {body[:15]!r}）')
+            tried.append(f'方法{n} -> Excel ではない応答')
         except Exception as e:
-            tried.append(f'{u} -> {e}')
+            tried.append(f'方法{n} -> {_why(e)}')
     raise SystemExit('Excel を取得できませんでした。共有リンクが「リンクを知っていれば誰でも表示可能」か確認してください。\n'
                      + '\n'.join('  ' + t for t in tried))
 
@@ -140,25 +149,39 @@ MANIFEST = {"name": "マストカウンター", "short_name": "マストカウ�
                       {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}
 
 
-def build_site(data, outdir):
+# 合言葉からの鍵作り（ページ側の WebCrypto と同じ条件）。salt を固定にしているのは、
+# データを更新しても端末に記憶した鍵がそのまま使えるようにするため。
+SALT = hashlib.sha256(b'mustcounter/v1').digest()[:16]
+ITER = 600_000
+
+
+def build_site(data, outdir, password):
+    key = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), SALT, ITER, dklen=32)
     body = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-    digest = hashlib.sha256(body.encode()).hexdigest()
+    # 変化の検出用の指紋。合言葉を変えたときも変わるよう、鍵で HMAC を取る（指紋から中身や合言葉は分からない）
+    digest = hmac.new(key, body.encode('utf-8'), hashlib.sha256).hexdigest()
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime('%Y-%m-%d')
-    page_data = dict(data, asof=today)      # 表示する「データ：〇〇時点」＝取り込んだ日（日本時間）
-    blob = json.dumps(page_data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    plain = json.dumps(dict(data, asof=today), ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    iv = os.urandom(12)
+    enc = {'v': 1, 'salt': base64.b64encode(SALT).decode(), 'iter': ITER, 'iv': base64.b64encode(iv).decode(),
+           'ct': base64.b64encode(AESGCM(key).encrypt(iv, plain, None)).decode()}
     tpl = open(os.path.join(ROOT, 'template', 'index.html'), encoding='utf8').read()
     assert '__DATA__' in tpl
     if os.path.isdir(outdir): shutil.rmtree(outdir)
     os.makedirs(outdir)
-    open(os.path.join(outdir, 'index.html'), 'w', encoding='utf8').write(tpl.replace('__DATA__', blob))
+    open(os.path.join(outdir, 'index.html'), 'w', encoding='utf8').write(tpl.replace('__DATA__', json.dumps(enc)))
     open(os.path.join(outdir, 'sw.js'), 'w', encoding='utf8').write(SW.format(ver=f'{today}-{digest[:8]}'))
     json.dump(MANIFEST, open(os.path.join(outdir, 'manifest.webmanifest'), 'w', encoding='utf8'), ensure_ascii=False, indent=1)
+    open(os.path.join(outdir, 'robots.txt'), 'w').write('User-agent: *\nDisallow: /\n')
     for n in ('icon-180.png', 'icon-192.png', 'icon-512.png'):
         shutil.copy(os.path.join(ROOT, 'assets', n), outdir)
     return digest
 
 
 def main():
+    password = os.environ.get('APP_PASSWORD', '')
+    if len(password) < 8:
+        raise SystemExit('合言葉（APP_PASSWORD）が未設定か短すぎます（8文字以上）。データを守るため公開を中止しました。')
     if '--file' in sys.argv:
         xbytes = open(sys.argv[sys.argv.index('--file') + 1], 'rb').read()
     else:
@@ -169,7 +192,7 @@ def main():
     data = to_data(xbytes)
     n_eval = sum(1 for d in data['decks'] for v in d['e'].values() if v[0] is not None)
     print(f"デッキ {len(data['decks'])} 件 / カード {len(data['cards'])} 枚 / 評価 {n_eval} 件")
-    digest = build_site(data, os.path.join(ROOT, 'site'))
+    digest = build_site(data, os.path.join(ROOT, 'site'), password)
     open(os.path.join(ROOT, 'data-hash.txt'), 'w').write(digest + '\n')
     print('データの指紋:', digest)
 
