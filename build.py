@@ -16,14 +16,30 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SHEETS = ['あ行', 'か行', 'さ行', 'た行', 'な・は行', 'ま行', 'や・ら・わ行']
 K9 = '追加召喚系'
-UA = {'User-Agent': 'Mozilla/5.0 (mustcounter-builder)'}
 
 
 # ---------- 1. OneDrive から Excel を取得 ----------
+# 公開リポジトリでは実行ログが誰でも見られるので、リンクやその一部（ID・鍵）はログに一切出さない。
+import http.cookiejar, re
+UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+      'Accept': '*/*', 'Accept-Language': 'ja,en;q=0.8'}
+_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
 def _get(url):
     req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.geturl(), r.read()
+    with _opener.open(req, timeout=60) as r:
+        return r.geturl(), r.status, r.headers.get('Content-Type', ''), r.read()
+
+
+def _kind(url):
+    h = urllib.parse.urlsplit(url).netloc.lower()
+    if h.endswith('1drv.ms') or h.endswith('1drv.ws'): return h
+    if 'personalcontent' in h: return '個人用OneDriveのファイル置き場'
+    if h.endswith('onedrive.live.com'): return 'onedrive.live.com'
+    if h.endswith('sharepoint.com'): return '会社用OneDrive（sharepoint）'
+    if h.endswith('api.onedrive.com'): return 'OneDrive API'
+    return 'その他'
 
 
 def _with_download(url):
@@ -33,40 +49,80 @@ def _with_download(url):
     return urllib.parse.urlunsplit((p.scheme, p.netloc, p.path, urllib.parse.urlencode(q), ''))
 
 
-def _shares_api(url):
-    token = 'u!' + base64.urlsafe_b64encode(url.encode()).decode().rstrip('=')
-    return f'https://api.onedrive.com/v1.0/shares/{token}/root/content'
+def _variants(url):
+    """共有リンクの形ごとに、直接ダウンロードできそうな URL を作る（重複は除く）。"""
+    out = [_with_download(url)]
+    p = urllib.parse.urlsplit(url); host = p.netloc.lower(); q = dict(urllib.parse.parse_qsl(p.query))
+    # 旧形式の個人用リンク（onedrive.live.com/redir?resid=..&authkey=..）→ /download
+    if 'resid' in q and 'authkey' in q:
+        out.append('https://onedrive.live.com/download?' + urllib.parse.urlencode({'resid': q['resid'], 'authkey': q['authkey']}))
+    # 1drv.ms の短縮リンク → 1drv.ws（旧形式で直接ダウンロードになる）
+    if host == '1drv.ms':
+        out.append(urllib.parse.urlunsplit((p.scheme, '1drv.ws', p.path, p.query, '')))
+    # 新形式の個人用リンク（1drv.ms/x/c/{cid}/{token} や onedrive.live.com/:x:/g/personal/{cid}/{token}）
+    m = re.match(r'^/[a-z]/c/([0-9a-fA-F]+)/([^/?]+)', p.path) if host == '1drv.ms' else None
+    m = m or (re.match(r'^/:[a-z]:/g/personal/([0-9a-fA-F]+)/([^/?]+)', p.path) if host.endswith('onedrive.live.com') else None)
+    if m:
+        cid, tok = m.group(1).lower(), m.group(2)
+        out.append(f'https://my.microsoftpersonalcontent.com/personal/{cid}/_layouts/15/download.aspx?share={tok}')
+        out.append(f'https://onedrive.live.com/personal/{cid}/_layouts/15/download.aspx?share={tok}')
+    # 会社用OneDrive（xxx-my.sharepoint.com/:x:/g/personal/{user}/{token}）
+    m = re.match(r'^/:[a-z]:/[a-z]/personal/([^/]+)/([^/?]+)', p.path) if host.endswith('sharepoint.com') else None
+    if m:
+        out.append(f'https://{p.netloc}/personal/{m.group(1)}/_layouts/15/download.aspx?share={m.group(2)}')
+    seen = []; [seen.append(u) for u in out if u not in seen]
+    return seen
 
 
-def _why(e):
-    # ログは公開されるため、URL を含めずに原因の種類だけを残す
-    code = getattr(e, 'code', None)
-    return f'HTTP {code}' if code else type(e).__name__
+def _links_in_html(body):
+    """プレビュー画面の HTML に埋め込まれたダウンロード用 URL を拾う。"""
+    t = body.decode('utf-8', 'ignore').replace('\\u0026', '&').replace('\\/', '/').replace('&amp;', '&')
+    found = re.findall(r'https://[^"\'\s<>\\]+(?:download\.aspx|/download\?|tempauth=)[^"\'\s<>\\]*', t)
+    found += re.findall(r'"(?:@content\.downloadUrl|downloadUrl|FileGetUrl)"\s*:\s*"(https://[^"]+)"', t)
+    seen = []; [seen.append(u) for u in found if u not in seen]
+    return seen[:5]
 
 
 def download_excel(share_url):
-    """共有リンクの形が違っても取れるよう、いくつかの方法を順に試す。Excel（zip形式）が返れば成功。
-    公開リポジトリでは実行ログが誰でも見られるので、リンクやその変形はログに一切出さない。"""
-    tried = []
-    cands = [_with_download(share_url)]
-    try:
-        final, _ = _get(share_url)               # 短縮リンク（1drv.ms）を展開
-        if final != share_url:
-            cands.append(_with_download(final))
+    log, queue, done, pages = [], [], set(), []
+    queue += [('リンクそのまま', u) for u in _variants(share_url)]
+    try:                                   # 短縮リンクなどを展開した先でも試す
+        final, st, ct, body = _get(share_url)
+        if body[:2] == b'PK':
+            print('Excel を取得しました（リンクそのまま）'); return body
+        log.append(f'リンクの展開 -> {_kind(final)} / HTTP {st} / {ct.split(";")[0]}')
+        pages.append(body)
+        queue += [('展開後', u) for u in _variants(final)]
     except Exception as e:
-        tried.append(f'リンクの展開 -> {_why(e)}')
-    cands += [_shares_api(share_url)]
-    for n, u in enumerate(cands, 1):
-        try:
-            _, body = _get(u)
-            if body[:2] == b'PK':
-                print(f'Excel を取得しました（方法{n}、{len(body):,} バイト）')
-                return body
-            tried.append(f'方法{n} -> Excel ではない応答')
-        except Exception as e:
-            tried.append(f'方法{n} -> {_why(e)}')
+        log.append(f'リンクの展開 -> {_why(e)}')
+    n, scraped = 0, False
+    while True:
+        while queue:
+            label, u = queue.pop(0)
+            if u in done: continue
+            done.add(u); n += 1
+            try:
+                final, st, ct, body = _get(u)
+                if body[:2] == b'PK':
+                    print(f'Excel を取得しました（方法{n}：{label}、{_kind(u)}、{len(body):,} バイト）'); return body
+                log.append(f'方法{n}（{label}・{_kind(u)}）-> Excel ではない応答 / HTTP {st} / {ct.split(";")[0]}')
+                pages.append(body)
+            except Exception as e:
+                log.append(f'方法{n}（{label}・{_kind(u)}）-> {_why(e)}')
+        if scraped or not pages:
+            break
+        scraped = True                     # 最後に、画面の HTML に埋め込まれたダウンロード URL を試す
+        for b in pages:
+            queue += [('画面内のリンク', x) for x in _links_in_html(b) if x not in done]
+        if not queue:
+            log.append('画面内のリンク -> 見つからず')
     raise SystemExit('Excel を取得できませんでした。共有リンクが「リンクを知っていれば誰でも表示可能」か確認してください。\n'
-                     + '\n'.join('  ' + t for t in tried))
+                     + '\n'.join('  ' + t for t in log))
+
+
+def _why(e):
+    code = getattr(e, 'code', None)
+    return f'HTTP {code}' if code else type(e).__name__
 
 
 # ---------- 2. Excel を読み取る ----------
