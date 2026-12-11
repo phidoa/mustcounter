@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>マストカウンター</title>
+<meta name="theme-color" content="#1d1c22">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="マストカウンター">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+/* VOICE: quick and game-side, read between duels with one thumb.
+   IDEA: a laminated matchup sheet kept in the deck box: deck tab on top, graded stamps per card.
+   PICTURE: the working list itself; the verdict is one large stamped grade chip.
+   COLOUR and TYPE: charcoal card-back band, white sheet, trap-card magenta accent; the team's own grade colours from the Excel. BIZ UDPGothic.
+   LAYOUT: one column up to 680px, sticky two-way switch, stacked rows sized for thumbs. */
+:root{color-scheme:light dark;
+--bg:light-dark(#f2f2f0,#111113);--card:light-dark(#fff,#1b1b1f);--ink:light-dark(#17171b,#ececef);
+--mute:light-dark(#5e5e66,#a2a2ab);--line:light-dark(#e2e1de,#2c2c33);--band:light-dark(#1d1c22,#0a0a0c);
+--acc:light-dark(#ad1759,#f06aa6);--accbg:light-dark(#fbe9f1,#3a1828)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Noto Sans CJK JP","Yu Gothic UI","Meiryo",system-ui,sans-serif;overflow-x:clip}
+.top{background:var(--band);color:#f4f4f6;padding:18px max(5vw,16px) 16px}
+.top .in,.wrap{max-width:680px;margin:0 auto}
+.hd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.top h1{margin:0;font-size:clamp(26px,8vw,32px);line-height:1.05;letter-spacing:.02em}
+.top p{margin:6px 0 0;font-size:13px;color:#b9b9c2}
+.top h1::before{content:"";display:inline-block;width:.62em;height:.86em;margin-right:.35em;border-radius:3px;vertical-align:-.06em;
+ background:linear-gradient(#e3262f,#e3262f) 22% 22%/30% 21% no-repeat,linear-gradient(#ffc21a,#ffc21a) 22% 52%/30% 21% no-repeat,linear-gradient(#8fcf4c,#8fcf4c) 22% 82%/30% 21% no-repeat,#fff;box-shadow:4px 3px 0 #ad1759;transform:rotate(-7deg)}
+.tabs{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px max(5vw,16px);border-bottom:1px solid var(--line)}
+.seg{max-width:680px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px}
+.seg a{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:9px;text-decoration:none;color:var(--mute);font-weight:700}
+.seg a[aria-current=page]{background:var(--acc);color:light-dark(#fff,#22091a)}
+.seg a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+main{padding:16px max(5vw,16px) 48px}
+.fld{display:block;font-size:13px;color:var(--mute);font-weight:700;margin-bottom:12px}
+select,input{display:block;width:100%;margin-top:6px;font:inherit;font-size:17px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:48px;padding:10px 12px}
+select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mute) 50%),linear-gradient(135deg,var(--mute) 50%,transparent 50%);background-position:calc(100% - 20px) 21px,calc(100% - 14px) 21px;background-size:6px 6px;background-repeat:no-repeat;padding-right:36px}
+.meta{font-size:13px;color:var(--mute);margin:-4px 0 12px}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:12px 0;overflow:hidden}
+summary{cursor:pointer;padding:12px 14px;min-height:44px;font-weight:700;font-size:15px;list-style:none;display:flex;align-items:center;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";flex:none;width:8px;height:8px;margin:0 4px 4px auto;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg)}
+details[open]>summary::after{transform:rotate(-135deg);margin-bottom:-4px}
+details>div,details>p,details>ul{padding:0 14px 14px;margin:0}
+.notep{white-space:pre-wrap;font-size:15px}
+#deckList{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#deckList>.empty{padding:14px;margin:0}
+details.grp{margin:0;border:0;border-radius:0;border-top:1px solid var(--line)}
+details.grp:first-child{border-top:0}
+.grp>summary{padding:7px 14px;min-height:50px}
+.grp summary .chip{width:32px;height:32px;font-size:18px}
+details.grp>ul.rows{background:light-dark(#f8f8f6,#17171a)}
+.grp .rg{font-size:14px;color:var(--mute);font-weight:400}
+.grp .cnt{margin-left:auto;font-size:15px}
+.grp summary::after{margin-left:6px}
+details>ul.rows{padding:0;border:0;border-top:1px solid var(--line);border-radius:0}
+.rows{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.rows li{padding:11px 14px;border-top:1px solid var(--line)}
+.rows li:first-child{border-top:0}
+.nm{font-weight:700;font-size:16px}
+.how{font-size:14px;color:var(--mute);margin-top:2px;overflow-wrap:anywhere}
+.how b{color:var(--ink);font-weight:400}
+.kd{font-size:12px;color:var(--mute);float:right;margin-left:8px;margin-top:3px}
+.chip{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;border-radius:8px;font-weight:700;font-size:19px;line-height:1;background:#e6e6e6;color:#3a3a3a}
+.c0{background:#e3262f;color:#fff}.c1{background:#ffc21a;color:#2a1c00}.c2{background:#8fcf4c;color:#13250a}.c3{background:#fff04d;color:#2b2700}
+.c4{background:#1fb4ee;color:#04222f}.c5{background:#e9e9e9;color:#555}.c6{background:#cfcfcf;color:#3b3b3b}
+.cs{background:var(--accbg);color:var(--acc);box-shadow:inset 0 0 0 2px var(--acc);font-size:13px}
+.chip.sm{width:auto;height:24px;padding:0 7px;font-size:12px;vertical-align:2px}
+.cn{background:transparent;color:var(--mute);box-shadow:inset 0 0 0 1.5px var(--line);font-size:13px}
+.hbtn{flex:none;display:inline-flex;align-items:center;gap:8px;min-width:44px;height:44px;padding:0 12px;border-radius:22px;border:1.5px solid #5d5c66;background:#2b2a31;color:#f4f4f6;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+.hbtn .q{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#f4f4f6;color:#1d1c22;font-size:14px}
+@media(max-width:480px){.hbtn{padding:0;justify-content:center;width:44px}.hbtn .bt{display:none}}
+dialog{border:0;padding:0;border-radius:16px;background:var(--card);color:var(--ink);width:min(560px,calc(100vw - 32px));max-height:min(82vh,700px);box-shadow:0 18px 50px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(10,10,14,.55)}
+.dlg{padding:14px 18px 18px;max-height:inherit;overflow:auto}
+.dh{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.dh h2{margin:0;font-size:20px}
+.x{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;cursor:pointer;font-size:26px;color:var(--mute)}
+#legend{list-style:none;margin:0;padding:0}
+#legend li{display:grid;grid-template-columns:34px 1fr;gap:12px;align-items:start;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+#legend li:first-child{border-top:0}#legend span.r{font-size:13px;color:var(--mute);display:block}
+.verdict{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:4px 0 14px;scroll-margin-top:84px}
+.verdict .vd{font-size:13px;color:var(--mute)}
+.verdict .vc{font-size:21px;font-weight:700;line-height:1.3;margin:2px 0 14px;overflow-wrap:anywhere}
+.vrow{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
+.big{width:96px;height:96px;border-radius:18px;font-size:56px}
+.big.cs,.big.cn{font-size:22px}
+.vr{font-size:13px;color:var(--mute)}.vt{font-size:16px;margin-top:2px}
+.vhow{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:15px;overflow-wrap:anywhere}
+.vhow span{display:block;font-size:13px;color:var(--mute)}
+.empty{color:var(--mute);font-size:15px}
+.kh{font-size:13px;color:var(--mute);font-weight:700;margin:16px 2px 6px}
+.pick{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.pick li{border-top:1px solid var(--line)}.pick li:first-child{border-top:0}
+.pick button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 14px;cursor:pointer;font-weight:700}
+.pick button[aria-pressed=true]{background:var(--accbg);box-shadow:inset 4px 0 0 var(--acc)}
+.pick .chip{width:30px;height:30px;font-size:17px}.pick .chip.cs,.pick .chip.cn{font-size:12px}
+.status{padding:40px 0;text-align:center;color:var(--mute)}
+@media (prefers-reduced-motion:no-preference){.verdict.flash{animation:fl .45s ease-out}@keyframes fl{from{transform:scale(.97);box-shadow:0 0 0 4px var(--acc)}to{transform:none}}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in hd"><div><h1>マストカウンター</h1><p>手札誘発・まくり札の刺さり具合<br><span id="asof"></span></p></div><button type="button" class="hbtn" id="legendBtn" aria-haspopup="dialog" aria-label="記号の見方"><span class="q" aria-hidden="true">?</span><span class="bt">記号の見方</span></button></div></header>
+<nav class="tabs" aria-label="表示の切り替え"><div class="seg"><a href="#deck" data-v="deck">デッキ別</a><a href="#check" data-v="check">カード判定</a></div></nav>
+<main><div class="wrap">
+<p class="status" id="status">読み込み中…</p>
+<section id="v-deck" hidden>
+  <label class="fld">デッキ<select id="deckSel"></select></label>
+  <div class="meta" id="deckMeta"></div>
+  <details id="deckNote" hidden><summary>備考</summary><p class="notep"></p></details>
+  <div id="deckList"></div>
+  <details id="unrated" hidden><summary></summary><ul class="rows"></ul></details>
+</section>
+<section id="v-check" hidden>
+  <label class="fld">デッキ<select id="deckSel2"></select></label>
+  <div class="verdict" id="verdict"></div>
+  <label class="fld">カード<input id="q" type="search" placeholder="カード名で絞り込み（例：うらら）" autocomplete="off"></label>
+  <div id="cardList"></div>
+</section>
+</div></main>
+<dialog id="legendDlg" aria-labelledby="lgT"><div class="dlg"><div class="dh"><h2 id="lgT">記号の見方</h2><button type="button" class="x" id="lgClose" aria-label="閉じる">×</button></div><ul id="legend"></ul></div></dialog>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SYMS = ['◎','○','●','△','▲','×','-'];
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const norm = s => String(s).normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60));
+const fmtDate = d => d ? d.replace(/-0?/g, '/') : '';
+let D = null, deck = 0, card = -1;
+const openSet = new Set();
+
+const cls = ev => { if (ev == null) return 'cn'; const i = SYMS.indexOf(ev); return i >= 0 ? 'c' + i : 'cs'; };
+const chip = (ev, extra = '') => `<span class="chip ${cls(ev)} ${extra}" aria-label="${esc(ev ?? '未評価')}">${esc(ev ?? '未')}</span>`;
+const rated = d => Object.values(d.e).filter(x => x[0] != null).length;
+
+function fillDecks(sel) {
+  const groups = [];
+  D.decks.forEach((d, i) => { let g = groups.find(x => x.g === d.g); if (!g) groups.push(g = {g: d.g, items: []}); g.items.push([d, i]); });
+  sel.innerHTML = groups.map(g => `<optgroup label="${esc(g.g)}">` +
+    g.items.map(([d, i]) => `<option value="${i}">${esc(d.n)}${rated(d) ? '' : '（未評価）'}</option>`).join('') + '</optgroup>').join('');
+}
+
+function renderDeck() {
+  const d = D.decks[deck];
+  $('#deckSel').value = deck; $('#deckSel2').value = deck;
+  const n = rated(d);
+  $('#deckMeta').textContent = [d.date && '更新日 ' + fmtDate(d.date), d.by && '更新者 ' + d.by, `評価済み\u00a0${n}枚`].filter(Boolean).join(' ／ ');
+  const note = $('#deckNote');
+  note.hidden = !d.note; note.open = false; note.querySelector('p').textContent = d.note || '';
+  const groups = SYMS.map(s => ({s, items: []})), cond = {s: '※', items: []}, none = [];
+  D.cards.forEach((c, i) => {
+    const x = d.e[i];
+    if (!x || x[0] == null) { none.push([c, x]); return; }
+    const g = groups.find(g => g.s === x[0]) || cond;
+    g.items.push([c, x]);
+  });
+  const row = ([c, x]) => `<li><span class="kd">${esc(c.k)}</span><div class="nm">${esc(c.n)}${x && x[0] && cls(x[0]) === 'cs' ? '　' + chip(x[0], 'sm') : ''}</div>${x && x[1] ? `<div class="how">当てどころ：<b>${esc(x[1])}</b></div>` : ''}</li>`;
+  const html = [...groups, cond].filter(g => g.items.length).map(g => {
+    const lg = D.legend.find(l => l.s === g.s);
+    const head = g.s === '※' ? `<span class="chip cs">※</span><span class="rg">条件付き（内容は備考）</span>` : `${chip(g.s)}<span class="rg">${esc(lg ? lg.r : '')}</span>`;
+    return `<details class="grp" data-s="${esc(g.s)}"${openSet.has(g.s) ? ' open' : ''}><summary>${head}<span class="cnt">${g.items.length}枚</span></summary><ul class="rows">${g.items.map(row).join('')}</ul></details>`;
+  }).join('');
+  $('#deckList').innerHTML = html || '<p class="empty">このデッキはまだ評価されていません。</p>';
+  const un = $('#unrated');
+  un.hidden = !none.length || !n;
+  un.querySelector('summary').textContent = `未評価のカード（${none.length}枚）`;
+  un.querySelector('ul').innerHTML = none.map(row).join('');
+}
+
+function renderVerdict(flash) {
+  const d = D.decks[deck], v = $('#verdict');
+  if (card < 0) { v.innerHTML = `<div class="vd">${esc(d.n)}</div><p class="empty">下のリストからカードを選ぶと、このデッキへの刺さり具合を表示します。</p>`; return; }
+  const c = D.cards[card], x = d.e[card], ev = x ? x[0] : null, lg = D.legend.find(l => l.s === ev);
+  let txt;
+  if (lg) txt = `<div class="vr">${esc(lg.r)}</div><div class="vt">${esc(lg.d)}</div>`;
+  else if (ev) txt = `<div class="vr">条件付き</div><div class="vt">内容はこのデッキの備考を見てください。</div>`;
+  else txt = `<div class="vr">未評価</div><div class="vt">このデッキでは、まだ評価されていません。</div>`;
+  const how = x && x[1] ? `<div class="vhow"><span>当てどころ</span>${esc(x[1])}</div>` : '';
+  const showNote = d.note && ((ev && ev.startsWith('※')) || (x && x[1] && x[1].includes('※')));
+  const note = showNote ? `<div class="vhow"><span>備考</span><div class="notep">${esc(d.note)}</div></div>` : '';
+  v.innerHTML = `<div class="vd">${esc(d.n)} に対して</div><div class="vc">${esc(c.n)}</div>
+    <div class="vrow">${chip(ev, 'big')}<div>${txt}</div></div>${how}${note}`;
+  if (flash) { v.classList.remove('flash'); void v.offsetWidth; v.classList.add('flash'); }
+}
+
+function renderCards() {
+  const d = D.decks[deck], q = norm($('#q').value.trim());
+  const out = []; let kind = null, buf = [];
+  const flush = () => { if (buf.length) out.push(`<div class="kh">${esc(kind)}</div><ul class="pick">${buf.join('')}</ul>`); buf = []; };
+  D.cards.forEach((c, i) => {
+    if (q && !norm(c.n).includes(q)) return;
+    if (c.k !== kind) { flush(); kind = c.k; }
+    const x = d.e[i];
+    buf.push(`<li><button type="button" data-i="${i}" aria-pressed="${i === card}">${chip(x ? x[0] : null)}<span>${esc(c.n)}</span></button></li>`);
+  });
+  flush();
+  $('#cardList').innerHTML = out.join('') || '<p class="empty">該当するカードがありません。</p>';
+}
+
+function setDeck(i) { deck = +i; store.set('mc.deck', D.decks[deck].n); renderDeck(); renderVerdict(); renderCards(); }
+
+function route() {
+  const v = location.hash === '#check' ? 'check' : 'deck';
+  $('#v-deck').hidden = v !== 'deck'; $('#v-check').hidden = v !== 'check';
+  document.querySelectorAll('.seg a').forEach(a => a.setAttribute('aria-current', a.dataset.v === v ? 'page' : 'false'));
+}
+
+function init(data) {
+  D = data;
+  $('#asof').textContent = `データ：${fmtDate(D.asof)} 時点`;
+  fillDecks($('#deckSel')); fillDecks($('#deckSel2'));
+  $('#legend').innerHTML = D.legend.map(l => `<li>${chip(l.s)}<div><span class="r">${esc(l.r)}</span>${esc(l.d)}</div></li>`).join('')
+    + `<li>${chip('※')}<div><span class="r">条件付き</span>内容は各デッキの備考を見てください。</div></li>`
+    + `<li>${chip(null)}<div><span class="r">未評価</span>そのデッキでは、まだ評価されていません。</div></li>`;
+  const dlg = $('#legendDlg');
+  $('#legendBtn').addEventListener('click', () => { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); });
+  $('#lgClose').addEventListener('click', () => dlg.close ? dlg.close() : dlg.removeAttribute('open'));
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  $('#deckList').addEventListener('toggle', e => {
+    const g = e.target.closest && e.target.closest('details.grp'); if (!g) return;
+    g.open ? openSet.add(g.dataset.s) : openSet.delete(g.dataset.s);
+  }, true);
+  const saved = store.get('mc.deck');
+  let i = D.decks.findIndex(d => d.n === saved);
+  if (i < 0) i = Math.max(0, D.decks.findIndex(d => rated(d) > 0));
+  const sc = store.get('mc.card'); card = D.cards.findIndex(c => c.n === sc);
+  $('#status').hidden = true;
+  setDeck(i); route();
+  $('#deckSel').addEventListener('change', e => setDeck(e.target.value));
+  $('#deckSel2').addEventListener('change', e => setDeck(e.target.value));
+  $('#q').addEventListener('input', renderCards);
+  $('#cardList').addEventListener('click', e => {
+    const b = e.target.closest('button[data-i]'); if (!b) return;
+    card = +b.dataset.i; store.set('mc.card', D.cards[card].n);
+    renderVerdict(true);
+    document.querySelectorAll('#cardList button[data-i]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    $('#verdict').scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'start'});
+  });
+  addEventListener('hashchange', route);
+}
+
+try { init(JSON.parse(document.getElementById('data').textContent)); }
+catch (e) { $('#status').textContent = 'データを読み込めませんでした。ページを再読み込みしてください。'; }
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+}
+</script>
+</body>
+</html>
