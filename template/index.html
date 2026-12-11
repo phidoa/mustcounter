@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>マストカウンター</title>
+<meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#1d1c22">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -100,15 +101,31 @@ dialog::backdrop{background:rgba(10,10,14,.55)}
 .pick button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 14px;cursor:pointer;font-weight:700}
 .pick button[aria-pressed=true]{background:var(--accbg);box-shadow:inset 4px 0 0 var(--acc)}
 .pick .chip{width:30px;height:30px;font-size:17px}.pick .chip.cs,.pick .chip.cn{font-size:12px}
+[hidden]{display:none!important}
+.lock{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:8px}
+.lock h2{margin:0 0 4px;font-size:20px}
+.lock p.lead{margin:0 0 16px;color:var(--mute);font-size:15px}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
+.chk input{display:inline-block;width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--acc)}
+.go{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:50px;margin-top:8px;border-radius:12px;background:var(--acc);color:light-dark(#fff,#22091a);font-weight:700;font-size:17px;cursor:pointer}
+.go[disabled]{opacity:.6;cursor:default}.go:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pwmsg{min-height:1.5em;margin:10px 0 0;color:var(--acc);font-weight:700}
 .status{padding:40px 0;text-align:center;color:var(--mute)}
 @media (prefers-reduced-motion:no-preference){.verdict.flash{animation:fl .45s ease-out}@keyframes fl{from{transform:scale(.97);box-shadow:0 0 0 4px var(--acc)}to{transform:none}}}
 </style>
 </head>
 <body>
-<header class="top"><div class="in hd"><div><h1>マストカウンター</h1><p>手札誘発・まくり札の刺さり具合<br><span id="asof"></span></p></div><button type="button" class="hbtn" id="legendBtn" aria-haspopup="dialog" aria-label="記号の見方"><span class="q" aria-hidden="true">?</span><span class="bt">記号の見方</span></button></div></header>
-<nav class="tabs" aria-label="表示の切り替え"><div class="seg"><a href="#deck" data-v="deck">デッキ別</a><a href="#check" data-v="check">カード判定</a></div></nav>
+<header class="top"><div class="in hd"><div><h1>マストカウンター</h1><p>手札誘発・まくり札の刺さり具合<br><span id="asof"></span></p></div><button type="button" class="hbtn" id="legendBtn" hidden aria-haspopup="dialog" aria-label="記号の見方"><span class="q" aria-hidden="true">?</span><span class="bt">記号の見方</span></button></div></header>
+<nav class="tabs" hidden aria-label="表示の切り替え"><div class="seg"><a href="#deck" data-v="deck">デッキ別</a><a href="#check" data-v="check">カード判定</a></div></nav>
 <main><div class="wrap">
 <p class="status" id="status">読み込み中…</p>
+<section id="lock" hidden><form class="lock" id="lockForm">
+  <h2>合言葉を入力してください</h2><p class="lead">このページはメンバー限定です。</p>
+  <label class="fld">合言葉<input id="pw" type="password" autocomplete="current-password" required></label>
+  <label class="chk"><input id="remember" type="checkbox" checked>この端末に記憶する</label>
+  <button class="go" id="pwBtn" type="submit">開く</button>
+  <p class="pwmsg" id="pwMsg" role="alert"></p>
+</form></section>
 <section id="v-deck" hidden>
   <label class="fld">デッキ<select id="deckSel"></select></label>
   <div class="meta" id="deckMeta"></div>
@@ -247,8 +264,42 @@ function init(data) {
   addEventListener('hashchange', route);
 }
 
-try { init(JSON.parse(document.getElementById('data').textContent)); }
-catch (e) { $('#status').textContent = 'データを読み込めませんでした。ページを再読み込みしてください。'; }
+const ENC = JSON.parse(document.getElementById('data').textContent);
+const fromB64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+const toB64 = buf => { let t = ''; new Uint8Array(buf).forEach(b => t += String.fromCharCode(b)); return btoa(t); };
+async function deriveRaw(pw) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  return crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: fromB64(ENC.salt), iterations: ENC.iter}, base, 256);
+}
+async function openWith(raw) {
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: fromB64(ENC.iv)}, key, fromB64(ENC.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function unlocked(data) {
+  $('#lock').hidden = true; document.querySelector('.tabs').hidden = false; $('#legendBtn').hidden = false;
+  init(data);
+}
+async function boot() {
+  if (!(window.crypto && crypto.subtle)) { $('#status').textContent = 'このブラウザでは開けません。https のURLで開いてください。'; return; }
+  const saved = store.get('mc.key');
+  if (saved) { try { unlocked(await openWith(fromB64(saved))); return; } catch (e) { /* 合言葉が変わった */ } }
+  $('#status').hidden = true; $('#lock').hidden = false;
+}
+$('#lockForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const pw = $('#pw').value; if (!pw) return;
+  const btn = $('#pwBtn'); btn.disabled = true; $('#pwMsg').textContent = '確認中…';
+  try {
+    const raw = await deriveRaw(pw), data = await openWith(raw);
+    if ($('#remember').checked) store.set('mc.key', toB64(raw)); else { try { localStorage.removeItem('mc.key'); } catch (x) {} }
+    $('#pwMsg').textContent = ''; $('#pw').value = '';
+    unlocked(data);
+  } catch (err) {
+    $('#pwMsg').textContent = '合言葉が違います。'; btn.disabled = false; $('#pw').select();
+  }
+});
+boot();
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
